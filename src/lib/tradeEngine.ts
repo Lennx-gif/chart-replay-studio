@@ -170,6 +170,29 @@ export function createLimitOrder(
   };
 }
 
+export function createStopOrder(
+  side: OrderSide,
+  stopPrice: number,
+  currentTime: number,
+  size: number,
+  stopLoss?: number,
+  takeProfit?: number
+): Order {
+  return {
+    id: createOrderId(),
+    createdTime: currentTime,
+    side,
+    type: 'stop',
+    entryPrice: stopPrice,
+    limitPrice: stopPrice,
+    stopLoss,
+    takeProfit,
+    size,
+    status: 'pending',
+    contractMultiplier: getContractMultiplier(stopPrice),
+  };
+}
+
 /**
  * Process a bar against open orders to check for fills, SL, TP hits
  */
@@ -188,6 +211,29 @@ export function processBar(bar: OHLCVBar, orders: Order[], symbol?: string): Ord
         };
       }
       if (order.side === 'sell' && bar.high >= price) {
+        return {
+          ...order,
+          status: 'filled' as OrderStatus,
+          fillPrice: price,
+          fillTime: bar.time,
+          contractMultiplier: order.contractMultiplier ?? getContractMultiplier(price),
+        };
+      }
+    }
+
+    // Fill pending stop orders
+    if (order.status === 'pending' && order.type === 'stop' && order.limitPrice != null) {
+      const price = order.limitPrice;
+      if (order.side === 'buy' && bar.high >= price) {
+        return {
+          ...order,
+          status: 'filled' as OrderStatus,
+          fillPrice: price,
+          fillTime: bar.time,
+          contractMultiplier: order.contractMultiplier ?? getContractMultiplier(price),
+        };
+      }
+      if (order.side === 'sell' && bar.low <= price) {
         return {
           ...order,
           status: 'filled' as OrderStatus,
@@ -289,7 +335,7 @@ export function rewindOrders(orders: Order[], time: number): Order[] {
       void closeReason;
       void pnl;
       void pnlPips;
-      if (order.fillTime != null && order.fillTime > time && order.type === 'limit') {
+      if (order.fillTime != null && order.fillTime > time && (order.type === 'limit' || order.type === 'stop')) {
         const { fillPrice, fillTime, ...pending } = rest;
         void fillPrice;
         void fillTime;
@@ -300,7 +346,7 @@ export function rewindOrders(orders: Order[], time: number): Order[] {
       continue;
     }
 
-    if (order.status === 'filled' && order.type === 'limit' && order.fillTime != null && order.fillTime > time) {
+    if (order.status === 'filled' && (order.type === 'limit' || order.type === 'stop') && order.fillTime != null && order.fillTime > time) {
       changed = true;
       const { fillPrice, fillTime, ...pending } = order;
       void fillPrice;

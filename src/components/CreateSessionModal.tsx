@@ -1,19 +1,16 @@
 import { useState, useMemo, useEffect } from 'react';
 import {
-  Calendar,
   Clock,
   DollarSign,
-  TrendingUp,
   X,
   Play,
-  Check,
   CalendarRange,
-  Layers,
-  Sparkles,
+  CandlestickChart,
 } from 'lucide-react';
 import type { DatasetRecord, SessionRecord, DateRangeMode } from '@/lib/db';
-import { createSession } from '@/lib/store';
+import { createSession, listDatasets } from '@/lib/store';
 import { formatTimeframe } from '@/lib/replay';
+import { StudioSelect } from './ui/StudioSelect';
 
 interface CreateSessionModalProps {
   open: boolean;
@@ -57,20 +54,59 @@ export function CreateSessionModal({
   open,
   onClose,
   dataset,
-  datasets,
+  datasets: propDatasets,
   onCreated,
   defaultStartingBalance = 10000,
 }: CreateSessionModalProps) {
-  const [selectedDatasetId, setSelectedDatasetId] = useState<string>(dataset?.id || datasets?.[0]?.id || '');
+  const [loadedDatasets, setLoadedDatasets] = useState<DatasetRecord[]>(propDatasets || []);
+  const [selectedDatasetId, setSelectedDatasetId] = useState<string>(
+    dataset?.id || propDatasets?.[0]?.id || '',
+  );
 
+  // Query all available datasets from IndexedDB whenever modal opens
   useEffect(() => {
-    if (dataset) setSelectedDatasetId(dataset.id);
-    else if (datasets && datasets.length > 0 && !selectedDatasetId) setSelectedDatasetId(datasets[0].id);
-  }, [dataset, datasets, selectedDatasetId]);
+    if (!open) return;
+    let cancelled = false;
+
+    const initialId = dataset?.id || propDatasets?.[0]?.id || '';
+    if (initialId) {
+      setSelectedDatasetId(initialId);
+    }
+
+    (async () => {
+      try {
+        const all = await listDatasets();
+        if (cancelled) return;
+        const merged = all.length > 0 ? all : propDatasets || [];
+        if (dataset && !merged.some((d) => d.id === dataset.id)) {
+          merged.unshift(dataset);
+        }
+        setLoadedDatasets(merged);
+        if (!initialId && merged.length > 0) {
+          setSelectedDatasetId(merged[0].id);
+        }
+      } catch {
+        if (!cancelled && propDatasets) {
+          setLoadedDatasets(propDatasets);
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [open, dataset, propDatasets]);
+
+  const availableDatasets = loadedDatasets.length > 0 ? loadedDatasets : propDatasets || (dataset ? [dataset] : []);
 
   const currentDataset = useMemo(() => {
-    return (datasets?.find((d) => d.id === selectedDatasetId) || dataset || datasets?.[0]) ?? null;
-  }, [datasets, selectedDatasetId, dataset]);
+    return (
+      availableDatasets.find((d) => d.id === selectedDatasetId) ||
+      dataset ||
+      availableDatasets[0] ||
+      null
+    );
+  }, [availableDatasets, selectedDatasetId, dataset]);
 
   if (!open || !currentDataset) return null;
 
@@ -79,7 +115,7 @@ export function CreateSessionModal({
       open={open}
       onClose={onClose}
       dataset={currentDataset}
-      datasets={datasets}
+      datasets={availableDatasets}
       onSelectDatasetId={setSelectedDatasetId}
       onCreated={onCreated}
       defaultStartingBalance={defaultStartingBalance}
@@ -88,7 +124,6 @@ export function CreateSessionModal({
 }
 
 function CreateSessionModalInner({
-  open,
   onClose,
   dataset,
   datasets,
@@ -107,8 +142,11 @@ function CreateSessionModalInner({
     return yrs;
   }, [dataset]);
 
+  const defaultNameFor = (d: DatasetRecord, sDate: string) => `${d.name} · ${sDate} Backtest`;
+
   // Session form state
-  const [sessionName, setSessionName] = useState('');
+  const [hasManualName, setHasManualName] = useState(false);
+  const [sessionName, setSessionName] = useState(() => defaultNameFor(dataset, minDate));
   const [balance, setBalance] = useState(defaultStartingBalance);
   const [leverage, setLeverage] = useState(30);
   const [timeframe, setTimeframe] = useState(dataset.baseTimeframe);
@@ -126,6 +164,25 @@ function CreateSessionModalInner({
   const [selectedMonth, setSelectedMonth] = useState<number>(new Date(dataset.lastTime * 1000).getUTCMonth());
 
   const [loading, setLoading] = useState(false);
+
+  // Reactively reset dataset-dependent fields when switching datasets
+  useEffect(() => {
+    const nextMin = toISODate(dataset.firstTime);
+    const nextMax = toISODate(dataset.lastTime);
+    const lastYr = new Date(dataset.lastTime * 1000).getUTCFullYear();
+    const lastMo = new Date(dataset.lastTime * 1000).getUTCMonth();
+
+    setTimeframe(dataset.baseTimeframe);
+    setSelectedYear(lastYr);
+    setSelectedMonthYear(lastYr);
+    setSelectedMonth(lastMo);
+    setStartDate(nextMin);
+    setEndDate(nextMax);
+    if (!hasManualName) {
+      setSessionName(defaultNameFor(dataset, nextMin));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dataset.id]);
 
   // Synchronize start & end date when mode changes
   useEffect(() => {
@@ -146,6 +203,13 @@ function CreateSessionModalInner({
       setEndDate(e > maxDate ? maxDate : e);
     }
   }, [rangeMode, selectedYear, selectedMonthYear, selectedMonth, minDate, maxDate]);
+
+  // Keep default session name synced with startDate if user hasn't typed a custom name
+  useEffect(() => {
+    if (!hasManualName) {
+      setSessionName(defaultNameFor(dataset, startDate));
+    }
+  }, [dataset, startDate, hasManualName]);
 
   // Calculate days in selected window
   const daysDiff = useMemo(() => {
@@ -191,18 +255,26 @@ function CreateSessionModalInner({
     setRangeMode('daily');
   };
 
+  const datasetList = datasets && datasets.length > 0 ? datasets : [dataset];
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 animate-in fade-in duration-150">
-      <div className="w-full max-w-xl bg-card border border-border rounded-xl shadow-2xl flex flex-col overflow-hidden max-h-[92vh]">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 animate-in fade-in duration-150"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="w-full max-w-xl bg-card border border-[#2a2926] rounded-xl shadow-2xl flex flex-col overflow-hidden max-h-[92vh]">
         {/* Header */}
         <div className="px-5 py-3.5 border-b border-border flex items-center justify-between bg-card">
           <div className="flex items-center gap-2">
-            <Sparkles size={16} className="text-primary" />
+            <CandlestickChart size={16} className="text-[#f59e0b]" />
             <h2 className="text-sm font-bold text-foreground">Create Backtesting Session</h2>
           </div>
           <button
             onClick={onClose}
-            className="p-1 text-muted-foreground hover:text-foreground rounded transition-colors"
+            className="p-1 text-muted-foreground hover:text-foreground rounded transition-colors cursor-pointer"
+            aria-label="Close modal"
           >
             <X size={15} />
           </button>
@@ -212,30 +284,27 @@ function CreateSessionModalInner({
         <form onSubmit={handleSubmit} className="p-5 overflow-y-auto space-y-4 flex-1">
           {/* Dataset Info Banner */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3 rounded-lg bg-secondary/40 border border-border text-xs">
-            <div className="min-w-0 flex-1">
-              {datasets && datasets.length > 1 ? (
-                <div className="flex items-center gap-2">
-                  <span className="font-semibold text-foreground text-xs shrink-0">Dataset:</span>
-                  <select
-                    value={dataset.id}
-                    onChange={(e) => onSelectDatasetId(e.target.value)}
-                    className="bg-card text-foreground font-semibold text-xs border border-border rounded px-2 py-1 max-w-[220px] truncate focus:outline-none focus:ring-1 focus:ring-primary"
-                  >
-                    {datasets.map((d) => (
-                      <option key={d.id} value={d.id}>
-                        {d.name} ({formatTimeframe(d.baseTimeframe)})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              ) : (
-                <span className="font-semibold text-foreground text-sm">{dataset.name}</span>
-              )}
-              <div className="font-mono text-[11px] text-muted-foreground mt-0.5">
+            <div className="min-w-0 flex-1 space-y-1">
+              <div className="flex items-center gap-2">
+                <span className="font-semibold text-foreground text-xs shrink-0">Dataset:</span>
+                <StudioSelect
+                  size="sm"
+                  value={dataset.id}
+                  onValueChange={onSelectDatasetId}
+                  ariaLabel="Select dataset"
+                  className="max-w-[260px]"
+                  options={datasetList.map((d) => ({
+                    value: d.id,
+                    label: `${d.name} (${formatTimeframe(d.baseTimeframe)})`,
+                    badge: `${d.barCount.toLocaleString()} bars`,
+                  }))}
+                />
+              </div>
+              <div className="font-mono text-[11px] text-muted-foreground">
                 Base TF: {formatTimeframe(dataset.baseTimeframe)} · {dataset.barCount.toLocaleString()} bars
               </div>
             </div>
-            <div className="font-mono text-[11px] text-primary bg-primary/10 px-2 py-0.5 rounded border border-primary/20 shrink-0 self-start sm:self-center">
+            <div className="font-mono text-[11px] text-[#f59e0b] bg-[#f59e0b]/10 px-2 py-0.5 rounded border border-[#f59e0b]/25 shrink-0 self-start sm:self-center">
               {minDate} → {maxDate}
             </div>
           </div>
@@ -248,9 +317,13 @@ function CreateSessionModalInner({
             <input
               type="text"
               value={sessionName}
-              onChange={(e) => setSessionName(e.target.value)}
-              placeholder={`${dataset.name} · ${startDate} Backtest`}
-              className="w-full bg-secondary text-foreground border border-border rounded-md px-3 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-primary"
+              onChange={(e) => {
+                const val = e.target.value;
+                setSessionName(val);
+                setHasManualName(val.trim().length > 0);
+              }}
+              placeholder={defaultNameFor(dataset, startDate)}
+              className="w-full bg-[#141413] text-foreground border border-[#2a2926] rounded-md px-3 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-[#f59e0b]"
             />
           </div>
 
@@ -267,7 +340,7 @@ function CreateSessionModalInner({
                     key={p}
                     type="button"
                     onClick={() => setBalance(p)}
-                    className={`px-2 py-0.5 text-[10px] font-mono rounded transition-colors ${
+                    className={`px-2 py-0.5 text-[10px] font-mono rounded transition-colors cursor-pointer ${
                       balance === p
                         ? 'bg-primary text-primary-foreground font-semibold'
                         : 'bg-secondary text-muted-foreground hover:text-foreground'
@@ -285,27 +358,27 @@ function CreateSessionModalInner({
                   step={100}
                   value={balance}
                   onChange={(e) => setBalance(Math.max(100, Number(e.target.value)))}
-                  className="w-full bg-secondary text-foreground border border-border rounded-md pl-7 pr-3 py-1.5 text-xs font-mono focus:outline-none focus:ring-1 focus:ring-primary"
+                  className="w-full bg-[#141413] text-foreground border border-[#2a2926] rounded-md pl-7 pr-3 py-1.5 text-xs font-mono focus:outline-none focus:ring-1 focus:ring-[#f59e0b]"
                 />
               </div>
             </div>
 
             {/* Leverage */}
-            <div>
+            <div className="flex flex-col justify-between">
               <label className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider block mb-1">
                 Account Leverage
               </label>
-              <select
-                value={leverage}
-                onChange={(e) => setLeverage(Number(e.target.value))}
-                className="w-full bg-secondary text-foreground border border-border rounded-md px-3 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-primary cursor-pointer mt-5"
-              >
-                {LEVERAGE_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
+              <StudioSelect
+                size="md"
+                value={String(leverage)}
+                onValueChange={(v) => setLeverage(Number(v))}
+                ariaLabel="Account leverage"
+                className="mt-auto"
+                options={LEVERAGE_OPTIONS.map((opt) => ({
+                  value: String(opt.value),
+                  label: opt.label,
+                }))}
+              />
             </div>
           </div>
 
@@ -320,7 +393,7 @@ function CreateSessionModalInner({
                   key={tf.minutes}
                   type="button"
                   onClick={() => setTimeframe(tf.minutes)}
-                  className={`px-2.5 py-1 text-xs font-mono rounded-md transition-colors ${
+                  className={`px-2.5 py-1 text-xs font-mono rounded-md transition-colors cursor-pointer ${
                     timeframe === tf.minutes
                       ? 'bg-primary text-primary-foreground font-semibold shadow-sm'
                       : 'bg-secondary text-muted-foreground hover:text-foreground'
@@ -349,7 +422,7 @@ function CreateSessionModalInner({
               <button
                 type="button"
                 onClick={() => setRangeMode('daily')}
-                className={`flex-1 py-1 rounded-md text-center font-medium transition-all ${
+                className={`flex-1 py-1 rounded-md text-center font-medium transition-all cursor-pointer ${
                   rangeMode === 'daily'
                     ? 'bg-primary text-primary-foreground font-semibold shadow-sm'
                     : 'text-muted-foreground hover:text-foreground'
@@ -360,7 +433,7 @@ function CreateSessionModalInner({
               <button
                 type="button"
                 onClick={() => setRangeMode('yearly')}
-                className={`flex-1 py-1 rounded-md text-center font-medium transition-all ${
+                className={`flex-1 py-1 rounded-md text-center font-medium transition-all cursor-pointer ${
                   rangeMode === 'yearly'
                     ? 'bg-primary text-primary-foreground font-semibold shadow-sm'
                     : 'text-muted-foreground hover:text-foreground'
@@ -371,7 +444,7 @@ function CreateSessionModalInner({
               <button
                 type="button"
                 onClick={() => setRangeMode('monthly')}
-                className={`flex-1 py-1 rounded-md text-center font-medium transition-all ${
+                className={`flex-1 py-1 rounded-md text-center font-medium transition-all cursor-pointer ${
                   rangeMode === 'monthly'
                     ? 'bg-primary text-primary-foreground font-semibold shadow-sm'
                     : 'text-muted-foreground hover:text-foreground'
@@ -382,7 +455,7 @@ function CreateSessionModalInner({
               <button
                 type="button"
                 onClick={() => setRangeMode('all')}
-                className={`flex-1 py-1 rounded-md text-center font-medium transition-all ${
+                className={`flex-1 py-1 rounded-md text-center font-medium transition-all cursor-pointer ${
                   rangeMode === 'all'
                     ? 'bg-primary text-primary-foreground font-semibold shadow-sm'
                     : 'text-muted-foreground hover:text-foreground'
@@ -406,7 +479,7 @@ function CreateSessionModalInner({
                       max={maxDate}
                       value={startDate}
                       onChange={(e) => setStartDate(e.target.value)}
-                      className="w-full bg-secondary text-foreground border border-border rounded px-2.5 py-1 text-xs font-mono focus:outline-none focus:ring-1 focus:ring-primary cursor-pointer"
+                      className="w-full bg-[#141413] text-foreground border border-[#2a2926] rounded px-2.5 py-1 text-xs font-mono focus:outline-none focus:ring-1 focus:ring-[#f59e0b] cursor-pointer"
                     />
                   </div>
                   <div>
@@ -419,13 +492,13 @@ function CreateSessionModalInner({
                       max={maxDate}
                       value={endDate}
                       onChange={(e) => setEndDate(e.target.value)}
-                      className="w-full bg-secondary text-foreground border border-border rounded px-2.5 py-1 text-xs font-mono focus:outline-none focus:ring-1 focus:ring-primary cursor-pointer"
+                      className="w-full bg-[#141413] text-foreground border border-[#2a2926] rounded px-2.5 py-1 text-xs font-mono focus:outline-none focus:ring-1 focus:ring-[#f59e0b] cursor-pointer"
                     />
                   </div>
                 </div>
 
                 {/* Quick Presets */}
-                <div className="flex items-center gap-1.5 pt-1">
+                <div className="flex items-center gap-1.5 pt-1 flex-wrap">
                   <span className="text-[10px] text-muted-foreground font-mono">Quick:</span>
                   {[
                     { days: 30, label: 'Last 30d' },
@@ -437,7 +510,7 @@ function CreateSessionModalInner({
                       key={p.days}
                       type="button"
                       onClick={() => handleQuickPreset(p.days)}
-                      className="px-2 py-0.5 text-[10px] bg-secondary text-muted-foreground hover:text-foreground rounded border border-border"
+                      className="px-2 py-0.5 text-[10px] bg-secondary text-muted-foreground hover:text-foreground rounded border border-border cursor-pointer"
                     >
                       {p.label}
                     </button>
@@ -458,7 +531,7 @@ function CreateSessionModalInner({
                       key={y}
                       type="button"
                       onClick={() => setSelectedYear(y)}
-                      className={`px-3 py-1.5 text-xs font-mono rounded-md border transition-all ${
+                      className={`px-3 py-1.5 text-xs font-mono rounded-md border transition-all cursor-pointer ${
                         selectedYear === y
                           ? 'bg-primary text-primary-foreground font-bold border-primary shadow-sm'
                           : 'bg-secondary text-foreground border-border hover:border-primary/40'
@@ -482,33 +555,31 @@ function CreateSessionModalInner({
                     <label className="text-[10px] font-mono text-muted-foreground block mb-1">
                       Year
                     </label>
-                    <select
-                      value={selectedMonthYear}
-                      onChange={(e) => setSelectedMonthYear(Number(e.target.value))}
-                      className="w-full bg-secondary text-foreground border border-border rounded px-2.5 py-1 text-xs font-mono focus:outline-none focus:ring-1 focus:ring-primary cursor-pointer"
-                    >
-                      {availableYears.map((y) => (
-                        <option key={y} value={y}>
-                          {y}
-                        </option>
-                      ))}
-                    </select>
+                    <StudioSelect
+                      size="sm"
+                      value={String(selectedMonthYear)}
+                      onValueChange={(v) => setSelectedMonthYear(Number(v))}
+                      ariaLabel="Target year"
+                      options={availableYears.map((y) => ({
+                        value: String(y),
+                        label: String(y),
+                      }))}
+                    />
                   </div>
                   <div>
                     <label className="text-[10px] font-mono text-muted-foreground block mb-1">
                       Month
                     </label>
-                    <select
-                      value={selectedMonth}
-                      onChange={(e) => setSelectedMonth(Number(e.target.value))}
-                      className="w-full bg-secondary text-foreground border border-border rounded px-2.5 py-1 text-xs font-mono focus:outline-none focus:ring-1 focus:ring-primary cursor-pointer"
-                    >
-                      {MONTH_NAMES.map((m, idx) => (
-                        <option key={m} value={idx}>
-                          {m}
-                        </option>
-                      ))}
-                    </select>
+                    <StudioSelect
+                      size="sm"
+                      value={String(selectedMonth)}
+                      onValueChange={(v) => setSelectedMonth(Number(v))}
+                      ariaLabel="Target month"
+                      options={MONTH_NAMES.map((m, idx) => ({
+                        value: String(idx),
+                        label: m,
+                      }))}
+                    />
                   </div>
                 </div>
                 <div className="text-[11px] font-mono text-muted-foreground pt-1">
@@ -541,14 +612,14 @@ function CreateSessionModalInner({
             <button
               type="button"
               onClick={onClose}
-              className="px-3 py-1.5 text-xs text-muted-foreground hover:text-foreground rounded transition-colors"
+              className="px-3 py-1.5 text-xs text-muted-foreground hover:text-foreground rounded transition-colors cursor-pointer"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={loading}
-              className="px-4 py-1.5 bg-primary text-primary-foreground text-xs font-semibold rounded-md hover:bg-primary/90 flex items-center gap-1.5 transition-colors disabled:opacity-50"
+              className="px-4 py-1.5 bg-primary text-primary-foreground text-xs font-semibold rounded-md hover:bg-primary/90 flex items-center gap-1.5 transition-colors disabled:opacity-50 cursor-pointer"
             >
               <Play size={13} />
               {loading ? 'Creating...' : 'Create & Launch Replay'}

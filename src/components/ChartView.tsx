@@ -11,10 +11,12 @@ import {
   buildTimeframeIndex,
   detectPricePrecision,
   generateBlankChartWhitespace,
+  lowerBoundByTime,
   visibleCandles,
 } from '@/lib/replay';
 import { getNewYorkOffset } from '@/lib/timezone';
 import { useReplayEngine } from '@/hooks/useReplayEngine';
+import { getInstrumentSpec } from '@/lib/currency';
 import { useSessionAutosave } from '@/hooks/useSessionAutosave';
 import { useWorkspaceShortcuts } from '@/hooks/useWorkspaceShortcuts';
 import { ChartToolbar } from './ChartToolbar';
@@ -24,7 +26,7 @@ import { TimeframeSelector } from './TimeframeSelector';
 import { TimezoneSelector } from './TimezoneSelector';
 import { DrawingOverlay } from './DrawingOverlay';
 import { SessionBar } from './SessionBar';
-import { TradePanel } from './TradePanel';
+import { TradePanel, DEFAULT_ORDER_DEFAULTS, type OrderDefaults } from './TradePanel';
 import { TradeJournal } from './TradeJournal';
 import { GoToDate } from './GoToDate';
 import { SessionOverlay } from './SessionOverlay';
@@ -206,6 +208,10 @@ export function ChartView({ session, rawBars, onExit }: ChartViewProps) {
   const [showTradeMarkers, setShowTradeMarkers] = useState(true);
   const [tradePanelTab, setTradePanelTab] = useState<'trade' | 'positions' | 'news' | 'analytics'>('trade');
   const [tradePanelCollapsed, setTradePanelCollapsed] = useState(false);
+  const [orderDefaults, setOrderDefaults] = useState<OrderDefaults>(DEFAULT_ORDER_DEFAULTS);
+  const [pickingPendingPrice, setPickingPendingPrice] = useState(false);
+  const [pickedPendingPrice, setPickedPendingPrice] = useState<{ price: number; seq: number } | null>(null);
+  const pendingPickSeq = useRef(0);
 
   const baseTimeframe = useMemo(() => detectBaseTimeframe(rawBars), [rawBars]);
   const precision = useMemo(() => detectPricePrecision(rawBars), [rawBars]);
@@ -219,6 +225,13 @@ export function ChartView({ session, rawBars, onExit }: ChartViewProps) {
 
   // ------------------------------------------------------------ derived data
   const lastRaw = rawBars[position - 1];
+  const endPosition = useMemo(() => {
+    if (session.endPosition != null) return Math.max(startPosition, Math.min(total, session.endPosition));
+    if (!session.endDate) return total;
+    const endSec = Math.floor(new Date(`${session.endDate}T23:59:59Z`).getTime() / 1000);
+    if (!Number.isFinite(endSec)) return total;
+    return Math.max(startPosition, Math.min(total, lowerBoundByTime(rawBars, endSec + 1)));
+  }, [session.endPosition, session.endDate, startPosition, total, rawBars]);
   const lastCandle = candles[candles.length - 1];
   const currentPrice = lastRaw?.close ?? 0;
   const stats = useMemo(() => calculateStats(orders, startingBalance), [orders, startingBalance]);
@@ -261,7 +274,7 @@ export function ChartView({ session, rawBars, onExit }: ChartViewProps) {
 
   // ---------------------------------------------------------------- autosave
   const { status: saveStatus, saveNow } = useSessionAutosave(session.id, {
-    name, notes, position, startPosition, speed, stepUnit, timeframe, tzOffset, chartStyle, pauseOnTradeEvents,
+    name, notes, position, startPosition, endPosition, speed, stepUnit, timeframe, tzOffset, chartStyle, pauseOnTradeEvents,
     bookmarks, startingBalance, orders, drawings, totalBars: total, closedTrades: ledger.closedTradesCount, realizedPnl: ledger.realizedPnl,
   });
 
@@ -452,7 +465,7 @@ export function ChartView({ session, rawBars, onExit }: ChartViewProps) {
         add(o.stopLoss, '#e05347', 'SL');
         add(o.takeProfit, '#4caf50', 'TP');
       } else if (o.status === 'pending') {
-        add(o.limitPrice, '#5b9bd5', `${o.side.toUpperCase()} LMT`, LineStyle.Dotted);
+        add(o.limitPrice, '#5b9bd5', `${o.side.toUpperCase()} ${o.type === 'stop' ? 'STP' : 'LMT'}`, LineStyle.Dotted);
         add(o.stopLoss, '#e05347', 'SL', LineStyle.Dotted);
         add(o.takeProfit, '#4caf50', 'TP', LineStyle.Dotted);
       }
@@ -507,6 +520,8 @@ export function ChartView({ session, rawBars, onExit }: ChartViewProps) {
             saveStatus={saveStatus}
             notes={notes}
             onNotesChange={setNotes}
+            currentTime={lastRaw?.time}
+            tzOffset={tzOffset}
             onBack={async () => { await saveNow(); onExit(); }}
           />
           <div className="w-px h-5 bg-border" />
@@ -595,7 +610,14 @@ export function ChartView({ session, rawBars, onExit }: ChartViewProps) {
             </button>
           </div>
 
-          <AccountEquityPopover ledger={ledger} onBalanceChange={setStartingBalance} />
+          <AccountEquityPopover
+            ledger={ledger}
+            onBalanceChange={setStartingBalance}
+            orders={orders}
+            currentPrice={currentPrice}
+            symbol={session.symbol}
+            tzOffset={tzOffset}
+          />
         </div>
       </div>
 
@@ -625,8 +647,20 @@ export function ChartView({ session, rawBars, onExit }: ChartViewProps) {
             containerRef={containerRef}
             timeframe={timeframe}
             orders={orders}
+            orderDefaultSize={orderDefaults.size}
+            pickingPendingPrice={pickingPendingPrice}
+            onPickPendingPrice={(price) => {
+              pendingPickSeq.current += 1;
+              setPickedPendingPrice({ price, seq: pendingPickSeq.current });
+              setPickingPendingPrice(false);
+            }}
             onUpdateOrder={engine.updateOrder}
-            onPlacePendingOrder={(side, price, sl, tp) => engine.placePending(side, price, sl, tp)}
+            onPlacePendingOrder={(side, price, sl, tp, size) => {
+              const spec = getInstrumentSpec(session.symbol, price);
+              const resolvedSL = sl ?? (orderDefaults.useSL ? price + (side === 'buy' ? -1 : 1) * orderDefaults.slPips * spec.pipSize : undefined);
+              const resolvedTP = tp ?? (orderDefaults.useTP ? price + (side === 'buy' ? 1 : -1) * orderDefaults.tpPips * spec.pipSize : undefined);
+              engine.placePending(side, price, resolvedSL, resolvedTP, size ?? orderDefaults.size);
+            }}
           />
           <ChartToolbar
             activeTool={activeTool}
@@ -648,7 +682,7 @@ export function ChartView({ session, rawBars, onExit }: ChartViewProps) {
           collapsed={tradePanelCollapsed}
           onToggleCollapse={setTradePanelCollapsed}
           onPlaceOrder={engine.placeMarket}
-          onPlacePending={(side, price, sl, tp, size) => engine.placePending(side, price, sl, tp, size ?? 1)}
+          onPlacePending={(side, price, sl, tp, size, type) => engine.placePending(side, price, sl, tp, size ?? orderDefaults.size, type)}
           onCloseOrder={engine.closeOrder}
           onPartialClose={handlePartialClose}
           onSetBreakEven={handleSetBreakEven}
@@ -660,6 +694,11 @@ export function ChartView({ session, rawBars, onExit }: ChartViewProps) {
           startingBalance={startingBalance}
           currentReplayTime={lastRaw?.time}
           onSeekTime={engine.seekToTime}
+          orderDefaults={orderDefaults}
+          onOrderDefaultsChange={setOrderDefaults}
+          pickingPendingPrice={pickingPendingPrice}
+          onTogglePickPendingPrice={() => setPickingPendingPrice((value) => !value)}
+          pickedPendingPrice={pickedPendingPrice}
         />
 
         {showJournal && <TradeJournal orders={orders} onClose={() => setShowJournal(false)} startingBalance={startingBalance} tzOffset={tzOffset} onOffsetChange={changeTimezone} />}
@@ -676,6 +715,7 @@ export function ChartView({ session, rawBars, onExit }: ChartViewProps) {
           startingBalance={startingBalance}
           position={position}
           total={total}
+          endPosition={endPosition}
         />
       </div>
 
@@ -698,6 +738,7 @@ export function ChartView({ session, rawBars, onExit }: ChartViewProps) {
         tzOffset={tzOffset}
         onSeek={engine.seek}
         startPosition={startPosition}
+        endPosition={endPosition}
         onSetStart={() => engine.setStartPosition(position)}
         bookmarks={
           <BookmarksMenu

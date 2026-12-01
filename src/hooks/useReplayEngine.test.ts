@@ -77,4 +77,26 @@ describe('useReplayEngine', () => {
     expect(updated.stopLoss).toBe(raw[9].close - 1);
     expect(updated.takeProfit).toBe(raw[9].close + 5);
   });
+
+  it('places limit and stop orders and synchronizes entry, size, SL and TP edits', () => {
+    const { result } = setup();
+    act(() => result.current.placePending('buy', raw[9].close - 2, raw[9].close - 4, raw[9].close + 5, 0.5, 'limit'));
+    act(() => result.current.placePending('sell', raw[9].close + 2, undefined, undefined, 0.25, 'stop'));
+    expect(result.current.orders.map((order) => order.type)).toEqual(['limit', 'stop']);
+
+    const pending = result.current.orders[0];
+    act(() => result.current.updateOrder(pending.id, {
+      limitPrice: 97,
+      size: 0,
+      stopLoss: 95,
+      takeProfit: 101,
+    }));
+    expect(result.current.orders[0]).toMatchObject({
+      limitPrice: 97,
+      entryPrice: 97,
+      size: 0.01,
+      stopLoss: 95,
+      takeProfit: 101,
+    });
+  });
 });

@@ -16,9 +16,10 @@ import {
   DollarSign,
   Zap,
 } from 'lucide-react';
-import type { SessionRecord, NewsEventRecord } from '@/lib/db';
-import { listNewsEvents } from '@/lib/store';
+import type { SessionRecord } from '@/lib/db';
+import { useNews } from '@/contexts/NewsContext';
 import { WaybackCalendar, type WaybackDayIndicator, parseYmd } from './WaybackCalendar';
+import { StudioSelect } from './ui/StudioSelect';
 
 interface EnrichedJournalTrade {
   id: string;
@@ -60,24 +61,8 @@ function formatDuration(seconds: number): string {
 export function JournalCalendar({ sessions, onOpenSession }: JournalCalendarProps) {
   const navigate = useNavigate();
   const [selectedSessionId, setSelectedSessionId] = useState<string>('all');
-  const [allNewsEvents, setAllNewsEvents] = useState<NewsEventRecord[]>([]);
+  const { events: allNewsEvents } = useNews();
   const [selectedDayYmd, setSelectedDayYmd] = useState<string | null>(null);
-
-  // Load news events from IndexedDB for co-location
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const events = await listNewsEvents();
-        if (!cancelled) setAllNewsEvents(events);
-      } catch {
-        // News not loaded
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
 
   // 1. Gather all closed trades across active scope
   const scopedTrades = useMemo(() => {
@@ -261,25 +246,27 @@ export function JournalCalendar({ sessions, onOpenSession }: JournalCalendarProp
 
         {/* Scope Selector */}
         <div className="flex items-center gap-2">
-          <label className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-1">
+          <label className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-1 shrink-0">
             <Layers2 size={11} className="text-primary" />
             <span>Scope:</span>
           </label>
-          <select
+          <StudioSelect
+            size="sm"
             value={selectedSessionId}
-            onChange={(e) => {
-              setSelectedSessionId(e.target.value);
+            onValueChange={(v) => {
+              setSelectedSessionId(v);
               setSelectedDayYmd(null);
             }}
-            className="bg-secondary text-foreground border border-border rounded-lg px-2.5 py-1 text-xs font-mono focus:outline-none focus:ring-1 focus:ring-primary cursor-pointer"
-          >
-            <option value="all">All Sessions ({sessions.length})</option>
-            {sessions.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.name || s.symbol} ({s.symbol})
-              </option>
-            ))}
-          </select>
+            ariaLabel="Journal session scope"
+            className="w-[230px]"
+            options={[
+              { value: 'all', label: `All Sessions (${sessions.length})` },
+              ...sessions.map((s) => ({
+                value: s.id,
+                label: `${s.name || s.symbol} (${s.symbol})`,
+              })),
+            ]}
+          />
         </div>
       </div>
 

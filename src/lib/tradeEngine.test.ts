@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { makeBars } from '@/test/helpers';
 import {
   createLimitOrder,
+  createStopOrder,
   createMarketOrder,
   processBars,
   processBar,
@@ -39,6 +40,14 @@ describe('processBars', () => {
     // 20 pips * 1.0 lot * 100,000 = $200.00
     expect(closed.pnl).toBeCloseTo(200, 1);
     expect(closed.pnlPips).toBeCloseTo(20, 1);
+  });
+
+  it('fills buy and sell stop orders when price crosses their trigger', () => {
+    const bar = { time: 1000, open: 100, high: 102, low: 98, close: 101, volume: 1 };
+    const buy = createStopOrder('buy', 101.5, 900, 0.5);
+    const sell = createStopOrder('sell', 98.5, 900, 0.5);
+    expect(processBar(bar, [buy])[0]).toMatchObject({ status: 'filled', fillPrice: 101.5, fillTime: 1000 });
+    expect(processBar(bar, [sell])[0]).toMatchObject({ status: 'filled', fillPrice: 98.5, fillTime: 1000 });
   });
 });
 
@@ -81,6 +90,15 @@ describe('rewindOrders', () => {
     expect(filled.status).toBe('filled');
     const [pending] = rewindOrders([filled], bars[1].time);
     expect(pending.status).toBe('pending');
+    expect(pending.fillTime).toBeUndefined();
+  });
+  it('rewinds a stop order fill back to pending', () => {
+    const stop = createStopOrder('buy', 102.5, bars[0].time, 1);
+    const [filled] = processBars(bars.slice(1, 5), [stop]);
+    expect(filled.status).toBe('filled');
+    const [pending] = rewindOrders([filled], bars[1].time);
+    expect(pending.status).toBe('pending');
+    expect(pending.type).toBe('stop');
     expect(pending.fillTime).toBeUndefined();
   });
   it('keeps the same array reference when nothing changes', () => {

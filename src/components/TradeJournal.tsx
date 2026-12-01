@@ -1,5 +1,6 @@
-import { useState } from 'react';
-import { X, BarChart3, List } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { X, BarChart3, List, BookOpen } from 'lucide-react';
 import type { Order, TradeStats } from '@/lib/tradeEngine';
 import { calculateStats } from '@/lib/tradeEngine';
 import { formatBarTime } from '@/lib/replay';
@@ -18,44 +19,74 @@ export function TradeJournal({ orders, onClose, startingBalance = 10000, tzOffse
   const closed = orders.filter(o => o.status === 'closed');
   const stats = calculateStats(orders, startingBalance);
 
-  return (
-    <div className="absolute inset-0 z-40 bg-background/95 backdrop-blur-sm flex flex-col">
-      {/* Header */}
-      <div className="flex items-center justify-between px-4 py-3 border-b border-border">
-        <div className="flex items-center gap-3">
-          <span className="text-sm font-semibold text-foreground">Trade Journal</span>
-          <div className="flex gap-1">
-            <button
-              className={`toolbar-btn !px-3 gap-1.5 ${tab === 'stats' ? 'toolbar-btn-active' : ''}`}
-              onClick={() => setTab('stats')}
-            >
-              <BarChart3 size={13} />
-              Stats
-            </button>
-            <button
-              className={`toolbar-btn !px-3 gap-1.5 ${tab === 'log' ? 'toolbar-btn-active' : ''}`}
-              onClick={() => setTab('log')}
-            >
-              <List size={13} />
-              Trade Log
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
+
+  const modal = (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 animate-in fade-in duration-150"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="trade-journal-title"
+    >
+      <div className="w-full max-w-4xl bg-[#141413] border border-[#2a2926] rounded-xl shadow-2xl flex flex-col overflow-hidden max-h-[88vh]">
+        {/* Header */}
+        <div className="flex items-center justify-between px-5 py-3.5 border-b border-[#2a2926] bg-[#1c1b18]">
+          <div className="flex items-center gap-3">
+            <div className="flex items-center gap-2">
+              <div className="w-7 h-7 rounded-lg bg-[#f59e0b]/15 border border-[#f59e0b]/30 text-[#f59e0b] flex items-center justify-center">
+                <BookOpen size={14} />
+              </div>
+              <span id="trade-journal-title" className="text-sm font-bold text-foreground">Trade Journal</span>
+            </div>
+            <div className="flex gap-1">
+              <button
+                className={`toolbar-btn !px-3 gap-1.5 ${tab === 'stats' ? 'toolbar-btn-active' : ''}`}
+                onClick={() => setTab('stats')}
+              >
+                <BarChart3 size={13} />
+                Stats
+              </button>
+              <button
+                className={`toolbar-btn !px-3 gap-1.5 ${tab === 'log' ? 'toolbar-btn-active' : ''}`}
+                onClick={() => setTab('log')}
+              >
+                <List size={13} />
+                Trade Log
+              </button>
+            </div>
+          </div>
+          <div className="flex items-center gap-3">
+            {onOffsetChange && <TimezoneSelector offset={tzOffset} onOffsetChange={onOffsetChange} />}
+            <button onClick={onClose} aria-label="Close trade journal" className="p-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-[#292620] transition-colors cursor-pointer">
+              <X size={16} />
             </button>
           </div>
         </div>
-        <div className="flex items-center gap-3">
-          {onOffsetChange && <TimezoneSelector offset={tzOffset} onOffsetChange={onOffsetChange} />}
-          <button onClick={onClose} aria-label="Close trade journal" className="text-muted-foreground hover:text-foreground transition-colors">
-            <X size={16} />
-          </button>
+
+        <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+          {tab === 'stats' ? (
+            <StatsView stats={stats} />
+          ) : (
+            <TradeLog trades={closed} tzOffset={tzOffset} />
+          )}
         </div>
       </div>
-
-      {tab === 'stats' ? (
-        <StatsView stats={stats} />
-      ) : (
-        <TradeLog trades={closed} tzOffset={tzOffset} />
-      )}
     </div>
   );
+
+  return createPortal(modal, document.body);
 }
 
 function StatsView({ stats }: { stats: TradeStats }) {

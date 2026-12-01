@@ -262,6 +262,41 @@ export function clampPosition(position: number, total: number): number {
   return Math.max(1, Math.min(Math.round(position), total));
 }
 
+export interface SessionProgress {
+  start: number;
+  end: number;
+  current: number;
+  total: number;
+  pct: number;
+}
+
+/**
+ * Computes replay progress scoped to a session's configured [startPosition, endPosition]
+ * window rather than the entire underlying dataset.
+ */
+export function getSessionProgress({
+  position,
+  startPosition,
+  endPosition,
+  totalBars,
+}: {
+  position: number;
+  startPosition?: number;
+  endPosition?: number;
+  totalBars: number;
+}): SessionProgress {
+  const safeTotal = Math.max(1, totalBars);
+  const start = Math.max(1, Math.min(safeTotal, Math.round(startPosition || 1)));
+  const end = Math.max(start, Math.min(safeTotal, Math.round(endPosition ?? safeTotal)));
+  const span = end - start;
+  const total = span + 1;
+  const clampedOffset = Math.max(0, Math.min(span, Math.round(position) - start));
+  const current = Math.max(1, Math.min(total, clampedOffset + 1));
+  const pct = span > 0 ? Math.max(0, Math.min(100, (clampedOffset / span) * 100)) : (position >= end ? 100 : 0);
+
+  return { start, end, current, total, pct };
+}
+
 /** First base-bar index whose time is >= `time` (binary search), or N if none. */
 export function lowerBoundByTime(raw: OHLCVBar[], time: number): number {
   let lo = 0;

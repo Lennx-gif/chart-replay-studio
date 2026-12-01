@@ -9,6 +9,7 @@ import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { RouteLoadingFallback } from "@/components/RouteLoadingFallback";
 import { isDesktopApp } from "@/services/nativeDialogs";
 import { useDesktopImmersion } from "@/hooks/useDesktopImmersion";
+import { NewsProvider } from "@/contexts/NewsContext";
 
 const Home = lazy(() => import("./pages/Home"));
 const SessionPage = lazy(() => import("./pages/SessionPage"));
@@ -50,11 +51,13 @@ const App = () => {
   return (
     <QueryClientProvider client={queryClient}>
       <TooltipProvider>
-        <Toaster />
-        <Sonner />
-        <RouterComponent>
-          <AppContent />
-        </RouterComponent>
+        <NewsProvider>
+          <Toaster />
+          <Sonner />
+          <RouterComponent>
+            <AppContent />
+          </RouterComponent>
+        </NewsProvider>
       </TooltipProvider>
     </QueryClientProvider>
   );

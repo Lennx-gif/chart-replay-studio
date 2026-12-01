@@ -16,7 +16,7 @@ import {
 import type { SessionRecord } from '@/lib/db';
 import type { Order, TradeStats } from '@/lib/tradeEngine';
 import { getContractMultiplier } from '@/lib/tradeEngine';
-import { formatTimeframe } from '@/lib/replay';
+import { formatTimeframe, getSessionProgress } from '@/lib/replay';
 
 interface SessionDashboardModalProps {
   open: boolean;
@@ -30,6 +30,8 @@ interface SessionDashboardModalProps {
   startingBalance: number;
   position: number;
   total: number;
+  startPosition?: number;
+  endPosition?: number;
 }
 
 export function SessionDashboardModal({
@@ -44,6 +46,8 @@ export function SessionDashboardModal({
   startingBalance,
   position,
   total,
+  startPosition,
+  endPosition,
 }: SessionDashboardModalProps) {
   if (!open) return null;
 
@@ -58,11 +62,17 @@ export function SessionDashboardModal({
 
   const totalEquity = startingBalance + stats.totalPnl + openPnl;
   const returnPct = startingBalance > 0 ? ((totalEquity - startingBalance) / startingBalance) * 100 : 0;
-  const progressPct = total > 1 ? ((position - 1) / (total - 1)) * 100 : 0;
+  const sessionProgress = getSessionProgress({
+    position,
+    startPosition: startPosition ?? session.startPosition,
+    endPosition: endPosition ?? session.endPosition,
+    totalBars: total,
+  });
+  const progressPct = sessionProgress.pct;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 animate-in fade-in duration-150">
-      <div className="w-full max-w-4xl bg-card border border-border rounded-xl shadow-2xl flex flex-col overflow-hidden max-h-[90vh]">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 animate-in fade-in duration-150">
+      <div className="w-full max-w-4xl bg-[#141413] border border-[#2a2926] rounded-xl shadow-2xl flex flex-col overflow-hidden max-h-[88vh]">
         {/* Header */}
         <div className="px-5 py-3.5 border-b border-border flex items-center justify-between bg-secondary/30">
           <div className="flex items-center gap-2.5">
@@ -162,7 +172,7 @@ export function SessionDashboardModal({
               </span>
               <div className="text-lg font-bold font-mono text-foreground">{progressPct.toFixed(0)}%</div>
               <div className="text-[10px] font-mono text-muted-foreground">
-                Bar {position.toLocaleString()} of {total.toLocaleString()}
+                Bar {sessionProgress.current.toLocaleString()} of {sessionProgress.total.toLocaleString()}
               </div>
             </div>
           </div>

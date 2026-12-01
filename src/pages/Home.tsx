@@ -16,7 +16,7 @@ import {
   BookOpen,
   Calendar,
   Search,
-  Sparkles,
+  CandlestickChart,
   ShieldCheck,
   Percent,
   CheckCircle2,
@@ -41,7 +41,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { parseCSV } from '@/lib/csvParser';
 import type { DatasetRecord, SessionRecord } from '@/lib/db';
-import { formatTimeframe } from '@/lib/replay';
+import { formatTimeframe, getSessionProgress, lowerBoundByTime } from '@/lib/replay';
 import { installSampleDataset } from '@/lib/sampleData';
 import { exportJsonFile, pickAndReadJsonFile, isDesktopApp } from '@/services/nativeDialogs';
 import { calculateStats, type Order } from '@/lib/tradeEngine';
@@ -56,6 +56,7 @@ import {
   importBackup,
   listDatasets,
   listSessions,
+  loadBars,
   requestPersistentStorage,
   saveDataset,
   setSetting,
@@ -102,7 +103,18 @@ export default function Home() {
 
   const refresh = useCallback(async () => {
     const [s, d] = await Promise.all([listSessions(), listDatasets()]);
-    setSessions(s);
+    const resolvedSessions = await Promise.all(s.map(async (session) => {
+      if (session.endPosition != null || !session.endDate) return session;
+      try {
+        const bars = await loadBars(session.datasetId);
+        const endTime = Math.floor(new Date(`${session.endDate}T23:59:59Z`).getTime() / 1000);
+        const endPosition = Math.max(session.startPosition, Math.min(bars.length, lowerBoundByTime(bars, endTime + 1)));
+        return { ...session, endPosition };
+      } catch {
+        return session;
+      }
+    }));
+    setSessions(resolvedSessions);
     setDatasets(d);
     setUsage(await storageEstimate());
     setLoaded(true);
@@ -570,7 +582,7 @@ export default function Home() {
                     disabled={loadingSample !== null}
                     className="toolbar-btn text-xs gap-1.5"
                   >
-                    <Sparkles size={13} className="text-primary" />
+                    <CandlestickChart size={13} className="text-[#f59e0b]" />
                     <span>Load EURUSD Sample</span>
                   </button>
                 </div>
@@ -578,7 +590,12 @@ export default function Home() {
             ) : (
               <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
                 {filteredSessions.map((s) => {
-                  const pct = s.totalBars > 1 ? ((s.position - 1) / (s.totalBars - 1)) * 100 : 0;
+                  const pct = getSessionProgress({
+                    position: s.position,
+                    startPosition: s.startPosition,
+                    endPosition: s.endPosition,
+                    totalBars: s.totalBars,
+                  }).pct;
                   const startingBal = s.startingBalance || DEFAULT_STARTING_BALANCE;
                   const currentEquity = startingBal + (s.realizedPnl || 0);
                   const returnPct = startingBal > 0 ? ((currentEquity - startingBal) / startingBal) * 100 : 0;
@@ -711,7 +728,7 @@ export default function Home() {
             <div className="panel p-4 sm:p-5 bg-gradient-to-r from-card to-secondary/30 border-primary/20 space-y-3">
               <div className="flex items-center justify-between flex-wrap gap-2">
                 <div className="flex items-center gap-2">
-                  <Sparkles size={16} className="text-primary" />
+                  <CandlestickChart size={16} className="text-[#f59e0b]" />
                   <h3 className="text-sm font-bold text-foreground">
                     Instant Backtest: Bundled Market Datasets
                   </h3>

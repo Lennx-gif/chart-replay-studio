@@ -32,6 +32,18 @@ describe('local store', () => {
     expect((await listSessions()).map((x) => x.name).sort()).toEqual(['Run 1', 'Run 1 (copy)']);
   });
 
+  it('stores the selected replay end position and defaults all-data sessions to the final bar', async () => {
+    const bars = makeBars(100, 60);
+    const ds = await saveDataset('Ranged', bars);
+    const all = await createSession({ name: 'All', dataset: ds, dateRangeMode: 'all' });
+    expect(all.endPosition).toBe(bars.length);
+
+    const day = new Date(bars[20].time * 1000).toISOString().slice(0, 10);
+    const ranged = await createSession({ name: 'Day', dataset: ds, startPosition: 1, startDate: day, endDate: day });
+    const lastOfDay = bars.filter((bar) => new Date(bar.time * 1000).toISOString().slice(0, 10) === day).length;
+    expect(ranged.endPosition).toBe(lastOfDay);
+  });
+
   it('refuses to delete data that a session uses', async () => {
     const ds = await saveDataset('X', makeBars(100));
     const s = await createSession({ name: 'a', dataset: ds });

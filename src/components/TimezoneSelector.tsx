@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import { getNewYorkOffset } from '@/lib/timezone';
+import { StudioSelect } from './ui/StudioSelect';
 
 interface TimezoneSelectorProps {
   offset: number;
@@ -32,19 +33,27 @@ export function TimezoneSelector({ offset, onOffsetChange }: TimezoneSelectorPro
     [nyOffset]
   );
 
+  // Use unique string keys in case New York offset matches fixed -5 / -4
+  const selectedKey = useMemo(() => {
+    const idx = TIMEZONES.findIndex((tz) => tz.offset === offset);
+    return idx >= 0 ? `${idx}:${TIMEZONES[idx].offset}` : `0:${nyOffset}`;
+  }, [TIMEZONES, offset, nyOffset]);
+
   return (
-    <select
-      value={offset}
-      onChange={(e) => onOffsetChange(Number(e.target.value))}
-      className="bg-secondary text-secondary-foreground border border-border rounded px-2 py-1 text-xs font-mono focus:outline-none focus:ring-1 focus:ring-primary"
+    <StudioSelect
+      size="xs"
+      value={selectedKey}
+      onValueChange={(v) => {
+        const [, rawOffset] = v.split(':');
+        onOffsetChange(Number(rawOffset));
+      }}
       title="Display timezone"
-      aria-label="Display timezone"
-    >
-      {TIMEZONES.map((tz) => (
-        <option key={tz.offset + tz.label} value={tz.offset}>
-          {tz.label}
-        </option>
-      ))}
-    </select>
+      ariaLabel="Display timezone"
+      className="w-[185px]"
+      options={TIMEZONES.map((tz, idx) => ({
+        value: `${idx}:${tz.offset}`,
+        label: tz.label,
+      }))}
+    />
   );
 }

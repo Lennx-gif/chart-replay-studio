@@ -149,17 +149,25 @@ export async function createSession(opts: NewSessionOptions): Promise<SessionRec
   const { dataset } = opts;
   const now = Date.now();
   let start = clampPosition(opts.startPosition ?? DEFAULT_START_POSITION, dataset.barCount);
+  let end = dataset.barCount;
 
-  if (opts.startDate) {
+  if (opts.startDate || opts.endDate) {
     try {
       const bars = await loadBars(dataset.id);
-      const startSec = Math.floor(new Date(opts.startDate + 'T00:00:00Z').getTime() / 1000);
-      const idx = lowerBoundByTime(bars, startSec);
-      if (idx >= 0 && idx < bars.length) {
-        start = clampPosition(idx + 1, dataset.barCount);
+      if (opts.startDate) {
+        const startSec = Math.floor(new Date(opts.startDate + 'T00:00:00Z').getTime() / 1000);
+        const idx = lowerBoundByTime(bars, startSec);
+        if (idx >= 0 && idx < bars.length) {
+          start = clampPosition(idx + 1, dataset.barCount);
+        }
+      }
+      if (opts.endDate) {
+        const endSec = Math.floor(new Date(opts.endDate + 'T23:59:59Z').getTime() / 1000);
+        const endIdx = lowerBoundByTime(bars, endSec + 1);
+        end = Math.max(start, Math.min(dataset.barCount, endIdx));
       }
     } catch {
-      // fallback to start
+      // fallback to start / dataset.barCount
     }
   }
 
@@ -174,6 +182,7 @@ export async function createSession(opts: NewSessionOptions): Promise<SessionRec
     lastOpenedAt: now,
     position: start,
     startPosition: start,
+    endPosition: end,
     speed: DEFAULT_SPEED,
     stepUnit: 'bar' as StepUnit,
     timeframe: opts.timeframe ?? dataset.baseTimeframe,

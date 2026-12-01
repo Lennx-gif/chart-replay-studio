@@ -62,6 +62,7 @@ export interface SessionRecord {
   // Replay state
   position: number;
   startPosition: number;
+  endPosition?: number;
   speed: number;
   stepUnit: StepUnit;
   timeframe: number;

@@ -25,6 +25,7 @@ import {
 import type { SessionRecord } from '@/lib/db';
 import { calculateSessionAnalytics, type Order } from '@/lib/tradeEngine';
 import { exportCsvFile } from '@/services/nativeDialogs';
+import { StudioSelect } from './ui/StudioSelect';
 
 interface EnrichedTrade extends Order {
   sessionId: string;
@@ -426,21 +427,23 @@ export function DashboardAnalytics({
               <Layers2 size={11} className="text-primary" />
               <span>Session Scope</span>
             </label>
-            <select
+            <StudioSelect
+              size="md"
               value={selectedSessionId}
-              onChange={(e) => setSelectedSessionId(e.target.value)}
-              className="w-full bg-secondary text-foreground border border-border rounded-lg px-2.5 py-1.5 text-xs font-mono focus:outline-none focus:ring-1 focus:ring-primary cursor-pointer"
-            >
-              <option value="all">All Sessions (General Analytics)</option>
-              {sessions.map((s) => {
-                const count = (s.orders || []).filter((o) => o.status === 'closed' && o.pnl != null).length;
-                return (
-                  <option key={s.id} value={s.id}>
-                    {s.name || s.symbol} ({s.symbol}) — {count} trades
-                  </option>
-                );
-              })}
-            </select>
+              onValueChange={setSelectedSessionId}
+              ariaLabel="Session scope"
+              options={[
+                { value: 'all', label: 'All Sessions (General Analytics)' },
+                ...sessions.map((s) => {
+                  const count = (s.orders || []).filter((o) => o.status === 'closed' && o.pnl != null).length;
+                  return {
+                    value: s.id,
+                    label: `${s.name || s.symbol} (${s.symbol})`,
+                    badge: `${count}T`,
+                  };
+                }),
+              ]}
+            />
           </div>
 
           {/* Filter: Timeframe */}
@@ -449,18 +452,20 @@ export function DashboardAnalytics({
               <Calendar size={11} className="text-primary" />
               <span>Timeframe</span>
             </label>
-            <select
+            <StudioSelect
+              size="md"
               value={timeRange}
-              onChange={(e) => setTimeRange(e.target.value as TimeRangeFilter)}
-              className="w-full bg-secondary text-foreground border border-border rounded-lg px-2.5 py-1.5 text-xs font-mono focus:outline-none focus:ring-1 focus:ring-primary cursor-pointer"
-            >
-              <option value="all">All Time (Default)</option>
-              <option value="7d">Last 7 Days</option>
-              <option value="30d">Last 30 Days</option>
-              <option value="90d">Last 90 Days</option>
-              <option value="year">This Year / 365 Days</option>
-              <option value="custom">Custom Date Range...</option>
-            </select>
+              onValueChange={(v) => setTimeRange(v as TimeRangeFilter)}
+              ariaLabel="Timeframe"
+              options={[
+                { value: 'all', label: 'All Time (Default)' },
+                { value: '7d', label: 'Last 7 Days' },
+                { value: '30d', label: 'Last 30 Days' },
+                { value: '90d', label: 'Last 90 Days' },
+                { value: 'year', label: 'This Year / 365 Days' },
+                { value: 'custom', label: 'Custom Date Range...' },
+              ]}
+            />
           </div>
 
           {/* Filter: Symbol */}
@@ -469,47 +474,49 @@ export function DashboardAnalytics({
               <Activity size={11} className="text-primary" />
               <span>Instrument / Symbol</span>
             </label>
-            <select
+            <StudioSelect
+              size="md"
               value={selectedSymbol}
-              onChange={(e) => setSelectedSymbol(e.target.value)}
-              className="w-full bg-secondary text-foreground border border-border rounded-lg px-2.5 py-1.5 text-xs font-mono focus:outline-none focus:ring-1 focus:ring-primary cursor-pointer"
-            >
-              <option value="all">All Symbols ({availableSymbols.length})</option>
-              {availableSymbols.map((sym) => (
-                <option key={sym} value={sym}>
-                  {sym}
-                </option>
-              ))}
-            </select>
+              onValueChange={setSelectedSymbol}
+              ariaLabel="Instrument or symbol"
+              options={[
+                { value: 'all', label: `All Symbols (${availableSymbols.length})` },
+                ...availableSymbols.map((sym) => ({ value: sym, label: sym })),
+              ]}
+            />
           </div>
 
           {/* Filter: Direction & Outcome */}
           <div className="grid grid-cols-2 gap-2">
             <div className="space-y-1">
               <label className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Side</label>
-              <select
+              <StudioSelect
+                size="md"
                 value={selectedSide}
-                onChange={(e) => setSelectedSide(e.target.value as SideFilter)}
-                className="w-full bg-secondary text-foreground border border-border rounded-lg px-2 py-1.5 text-xs font-mono focus:outline-none focus:ring-1 focus:ring-primary cursor-pointer"
-              >
-                <option value="all">All Sides</option>
-                <option value="buy">Longs</option>
-                <option value="sell">Shorts</option>
-              </select>
+                onValueChange={(v) => setSelectedSide(v as SideFilter)}
+                ariaLabel="Filter by side"
+                options={[
+                  { value: 'all', label: 'All Sides' },
+                  { value: 'buy', label: 'Longs' },
+                  { value: 'sell', label: 'Shorts' },
+                ]}
+              />
             </div>
 
             <div className="space-y-1">
               <label className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Outcome</label>
-              <select
+              <StudioSelect
+                size="md"
                 value={selectedOutcome}
-                onChange={(e) => setSelectedOutcome(e.target.value as OutcomeFilter)}
-                className="w-full bg-secondary text-foreground border border-border rounded-lg px-2 py-1.5 text-xs font-mono focus:outline-none focus:ring-1 focus:ring-primary cursor-pointer"
-              >
-                <option value="all">All</option>
-                <option value="win">Wins</option>
-                <option value="loss">Losses</option>
-                <option value="breakeven">Break-even</option>
-              </select>
+                onValueChange={(v) => setSelectedOutcome(v as OutcomeFilter)}
+                ariaLabel="Filter by outcome"
+                options={[
+                  { value: 'all', label: 'All' },
+                  { value: 'win', label: 'Wins' },
+                  { value: 'loss', label: 'Losses' },
+                  { value: 'breakeven', label: 'Break-even' },
+                ]}
+              />
             </div>
           </div>
         </div>

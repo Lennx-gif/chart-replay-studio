@@ -7,7 +7,7 @@ import {
 } from '@/lib/replay';
 import { detectBaseTimeframe } from '@/lib/csvParser';
 import {
-  createLimitOrder, createMarketOrder, processBar, rewindOrders, type Order, type OrderSide,
+  createLimitOrder, createMarketOrder, createStopOrder, processBar, rewindOrders, type Order, type OrderSide,
   closeOrder as settleOrder,
 } from '@/lib/tradeEngine';
 
@@ -168,13 +168,22 @@ export function useReplayEngine(raw: OHLCVBar[], session: SessionRecord) {
     toast.success(`${side.toUpperCase()} order placed @ ${bar.close.toFixed(5)}`);
   }, [raw]);
 
-  const placePending = useCallback((side: OrderSide, price: number, stopLoss?: number, takeProfit?: number, size = 1) => {
+  const placePending = useCallback((
+    side: OrderSide,
+    price: number,
+    stopLoss?: number,
+    takeProfit?: number,
+    size = 1,
+    type: 'limit' | 'stop' = 'limit',
+  ) => {
     const bar = raw[live.current.position - 1];
     if (!bar) return;
-    const order = createLimitOrder(side, price, bar.time, size, stopLoss, takeProfit);
+    const order = type === 'stop'
+      ? createStopOrder(side, price, bar.time, size, stopLoss, takeProfit)
+      : createLimitOrder(side, price, bar.time, size, stopLoss, takeProfit);
     setOrders((prev) => [...prev, order]);
     live.current = { ...live.current, orders: [...live.current.orders, order] };
-    toast.success(`Pending ${side.toUpperCase()} limit @ ${price.toFixed(5)}`);
+    toast.success(`Pending ${side.toUpperCase()} ${type} @ ${price.toFixed(5)}`);
   }, [raw]);
 
   const closeAtMarket = useCallback(
@@ -183,13 +192,31 @@ export function useReplayEngine(raw: OHLCVBar[], session: SessionRecord) {
   );
 
   const updateOrder = useCallback(
-    (orderId: string, updates: { stopLoss?: number; takeProfit?: number; limitPrice?: number }) => {
-      setOrders((prev) => prev.map((o) => (o.id === orderId ? { ...o, ...updates } : o)));
+    (
+      orderId: string,
+      updates: { stopLoss?: number; takeProfit?: number; limitPrice?: number; entryPrice?: number; size?: number },
+    ) => {
+      const applyUpdate = (o: Order): Order => {
+        if (o.id !== orderId) return o;
+        const nextLimit = updates.limitPrice ?? o.limitPrice;
+        const nextEntry = updates.entryPrice ?? (updates.limitPrice !== undefined && o.status === 'pending' ? updates.limitPrice : o.entryPrice);
+        const nextSize = updates.size !== undefined && Number.isFinite(updates.size)
+          ? Math.max(0.01, updates.size)
+          : o.size;
+        return {
+          ...o,
+          ...updates,
+          limitPrice: nextLimit,
+          entryPrice: nextEntry,
+          size: nextSize,
+        };
+      };
+      setOrders((prev) => prev.map(applyUpdate));
       live.current = {
         ...live.current,
-        orders: live.current.orders.map((o) => (o.id === orderId ? { ...o, ...updates } : o)),
+        orders: live.current.orders.map(applyUpdate),
       };
-      toast.success('Order levels updated');
+      toast.success('Order updated');
     },
     []
   );

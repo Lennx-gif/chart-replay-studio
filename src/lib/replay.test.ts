@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { getSessionProgress } from './replay';
 import { makeBars } from '@/test/helpers';
 import {
   buildTimeframeIndex, candleIndexForRaw, detectPricePrecision, clampPosition, lowerBoundByTime, playbackTick, stepPosition, visibleCandles, decomposeBar,
@@ -100,5 +101,14 @@ describe('detectPricePrecision', () => {
     expect(detectPricePrecision([bar(150.123), bar(150.1)])).toBe(3);
     expect(detectPricePrecision([bar(187.35), bar(188)])).toBe(2);
     expect(detectPricePrecision([bar(100), bar(101)])).toBe(2);
+  });
+});
+describe('getSessionProgress', () => {
+  it('measures replay progress inside the configured session window', () => {
+    expect(getSessionProgress({ position: 40, startPosition: 20, endPosition: 60, totalBars: 100 })).toEqual({
+      start: 20, end: 60, current: 21, total: 41, pct: 50,
+    });
+    expect(getSessionProgress({ position: 20, startPosition: 20, endPosition: 60, totalBars: 100 }).pct).toBe(0);
+    expect(getSessionProgress({ position: 60, startPosition: 20, endPosition: 60, totalBars: 100 }).pct).toBe(100);
   });
 });

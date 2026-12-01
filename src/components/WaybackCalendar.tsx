@@ -8,6 +8,7 @@ import {
   TrendingUp,
   TrendingDown,
 } from 'lucide-react';
+import { StudioSelect } from './ui/StudioSelect';
 
 export type WaybackCalendarMode = 'compact' | 'expanded';
 
@@ -304,30 +305,30 @@ export function WaybackCalendar({
       <div className="flex items-center justify-between gap-1.5 pb-2 mb-2 border-b border-border/70">
         <div className="flex items-center gap-1">
           {/* Month Selector */}
-          <select
-            value={viewMonth}
-            onChange={(e) => setViewMonth(Number(e.target.value))}
-            className="bg-secondary text-foreground border border-border rounded px-1.5 py-0.5 text-xs font-semibold focus:outline-none focus:ring-1 focus:ring-primary cursor-pointer hover:bg-secondary/80 transition-colors"
-          >
-            {MONTHS.map((name, i) => (
-              <option key={name} value={i}>
-                {isCompact ? MONTHS_SHORT[i] : name}
-              </option>
-            ))}
-          </select>
+          <StudioSelect
+            size="xs"
+            value={String(viewMonth)}
+            onValueChange={(v) => setViewMonth(Number(v))}
+            ariaLabel="Calendar month"
+            className={isCompact ? 'w-[74px]' : 'w-[110px]'}
+            options={MONTHS.map((name, i) => ({
+              value: String(i),
+              label: isCompact ? MONTHS_SHORT[i] : name,
+            }))}
+          />
 
           {/* Year Selector */}
-          <select
-            value={viewYear}
-            onChange={(e) => setViewYear(Number(e.target.value))}
-            className="bg-secondary text-foreground border border-border rounded px-1.5 py-0.5 text-xs font-mono font-semibold focus:outline-none focus:ring-1 focus:ring-primary cursor-pointer hover:bg-secondary/80 transition-colors"
-          >
-            {yearOptions.map((y) => (
-              <option key={y} value={y}>
-                {y}
-              </option>
-            ))}
-          </select>
+          <StudioSelect
+            size="xs"
+            value={String(viewYear)}
+            onValueChange={(v) => setViewYear(Number(v))}
+            ariaLabel="Calendar year"
+            className="w-[72px]"
+            options={yearOptions.map((y) => ({
+              value: String(y),
+              label: String(y),
+            }))}
+          />
         </div>
 
         {/* Right side steppers + Jump to Replay */}

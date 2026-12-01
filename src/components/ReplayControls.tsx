@@ -17,7 +17,7 @@ import {
   ChevronDown,
 } from 'lucide-react';
 import type { StepUnit } from '@/lib/db';
-import { SPEEDS, formatBarTime } from '@/lib/replay';
+import { SPEEDS, formatBarTime, getSessionProgress } from '@/lib/replay';
 
 interface ReplayControlsProps {
   isPlaying: boolean;
@@ -40,6 +40,7 @@ interface ReplayControlsProps {
   onSeek: (position: number) => void;
   onSetStart: () => void;
   startPosition: number;
+  endPosition?: number;
   /** Bookmark UI slot (rendered at the right of the bar). */
   bookmarks?: React.ReactNode;
 }
@@ -66,6 +67,7 @@ export function ReplayControls({
   onSeek,
   onSetStart,
   startPosition,
+  endPosition,
   bookmarks,
 }: ReplayControlsProps) {
   const [collapsed, setCollapsed] = useState(false);
@@ -164,7 +166,15 @@ export function ReplayControls({
   };
 
   const unitLabel = stepUnit === 'bar' ? 'bar' : 'candle';
-  const pct = total > 1 ? ((position - 1) / (total - 1)) * 100 : 0;
+  const sessionProgress = getSessionProgress({
+    position,
+    startPosition,
+    endPosition,
+    totalBars: total,
+  });
+  const pct = sessionProgress.pct;
+  const scrubberMin = Math.min(sessionProgress.start, position);
+  const scrubberMax = Math.max(sessionProgress.end, position);
   const timeFormatted = currentTime != null ? formatBarTime(currentTime, tzOffset) : '';
 
   const containerStyle: React.CSSProperties = {
@@ -398,12 +408,12 @@ export function ReplayControls({
         <div className="flex items-center gap-2">
           <input
             type="range"
-            min={1}
-            max={Math.max(1, total)}
+            min={scrubberMin}
+            max={Math.max(scrubberMin, scrubberMax)}
             value={position}
             onChange={(e) => onSeek(Number(e.target.value))}
             className="w-20 sm:w-28 md:w-36 h-1.5 accent-primary cursor-pointer bg-secondary rounded-full"
-            title="Scrub replay position"
+            title="Scrub replay position within session window"
           />
 
           <div className="hidden sm:flex items-center gap-1.5 font-mono text-[11px] whitespace-nowrap">
@@ -413,7 +423,7 @@ export function ReplayControls({
               </span>
             )}
             <span className="text-muted-foreground text-[10px]">
-              {position.toLocaleString()}/{total.toLocaleString()} ({pct.toFixed(0)}%)
+              {sessionProgress.current.toLocaleString()}/{sessionProgress.total.toLocaleString()} ({pct.toFixed(0)}%)
             </span>
           </div>
         </div>

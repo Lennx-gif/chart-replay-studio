@@ -18,8 +18,14 @@ interface DrawingOverlayProps {
   containerRef: React.RefObject<HTMLDivElement>;
   timeframe?: number;
   orders?: Order[];
-  onUpdateOrder?: (orderId: string, updates: { stopLoss?: number; takeProfit?: number; limitPrice?: number }) => void;
-  onPlacePendingOrder?: (side: 'buy' | 'sell', price: number, sl?: number, tp?: number) => void;
+  orderDefaultSize?: number;
+  pickingPendingPrice?: boolean;
+  onPickPendingPrice?: (price: number) => void;
+  onUpdateOrder?: (
+    orderId: string,
+    updates: { stopLoss?: number; takeProfit?: number; limitPrice?: number; entryPrice?: number; size?: number },
+  ) => void;
+  onPlacePendingOrder?: (side: 'buy' | 'sell', price: number, sl?: number, tp?: number, size?: number) => void;
 }
 
 function setLineDash(ctx: CanvasRenderingContext2D, style: LineStyle) {
@@ -68,6 +74,9 @@ export function DrawingOverlay({
   containerRef,
   timeframe = 60,
   orders,
+  orderDefaultSize = 1,
+  pickingPendingPrice = false,
+  onPickPendingPrice,
   onUpdateOrder,
   onPlacePendingOrder,
 }: DrawingOverlayProps) {
@@ -89,7 +98,7 @@ export function DrawingOverlay({
   } | null>(null);
   const [orderDragState, setOrderDragState] = useState<{
     orderId: string;
-    type: 'sl' | 'tp';
+    type: 'entry' | 'sl' | 'tp';
     startPrice: number;
     currentPrice: number;
     side: 'buy' | 'sell';
@@ -99,7 +108,7 @@ export function DrawingOverlay({
   const previewDrawingRef = useRef<Drawing | null>(null);
   const orderDragRef = useRef<{
     orderId: string;
-    type: 'sl' | 'tp';
+    type: 'entry' | 'sl' | 'tp';
     startPrice: number;
     currentPrice: number;
     side: 'buy' | 'sell';
@@ -107,7 +116,6 @@ export function DrawingOverlay({
     size: number;
   } | null>(null);
   const undoStackRef = useRef<Drawing[][]>([]);
-  const [toolbarPos, setToolbarPos] = useState<{ x: number; y: number } | null>(null);
   const isBrushing = useRef(false);
   const brushPointsRef = useRef<{ x: number; y: number }[]>([]);
   const isDraggingRef = useRef(false);
@@ -389,59 +397,21 @@ export function DrawingOverlay({
     return { x: sx, y: sy, isHorizontal, isVertical };
   }, []);
 
-  const computeToolbarPos = useCallback((drawing: Drawing) => {
-    if (!chart || !series || !containerRef.current) return null;
-    const timeScale = chart.timeScale();
-    const containerWidth = containerRef.current.clientWidth || 800;
-
-    let targetX = 80;
-    let targetY = 100;
-
-    if (drawing.type === 'horizontal' && drawing.points[0]) {
-      const y = series.priceToCoordinate(drawing.points[0].price);
-      if (y === null) return null;
-      return { x: 80, y: y > 50 ? y - 44 : y + 16 };
-    }
-    if (drawing.type === 'vertical' && drawing.points[0]) {
-      const x = timeScale.timeToCoordinate(drawing.points[0].time as any);
-      if (x === null) return null;
-      return { x: Math.max(60, Math.min(x - 100, containerWidth - 280)), y: 16 };
-    }
-
-    if ((drawing.type === 'position_long' || drawing.type === 'position_short') && drawing.entryPrice != null) {
-      const entryY = series.priceToCoordinate(drawing.entryPrice);
-      const slY = drawing.stopLoss != null ? series.priceToCoordinate(drawing.stopLoss) : null;
-      const tpY = drawing.takeProfit != null ? series.priceToCoordinate(drawing.takeProfit) : null;
-      const allYs = ([entryY, slY, tpY].filter((y) => y !== null) as unknown[]) as number[];
-      const minY = allYs.length > 0 ? Math.min(...allYs) : (entryY ?? 100);
-      const maxY = allYs.length > 0 ? Math.max(...allYs) : (entryY ?? 100);
-      const x1 = drawing.points[0] ? timeScale.timeToCoordinate(drawing.points[0].time as any) : 100;
-      targetX = x1 !== null ? x1 : 100;
-      // Position cleanly above highest boundary if room, or below lowest boundary
-      targetY = minY > 50 ? minY - 44 : maxY + 16;
-      return { x: Math.max(60, Math.min(targetX, containerWidth - 280)), y: targetY };
-    }
-
-    if (drawing.points && drawing.points.length > 0) {
-      const ys = (drawing.points.map(p => series.priceToCoordinate(p.price)).filter(y => y !== null) as unknown[]) as number[];
-      const xs = (drawing.points.map(p => timeScale.timeToCoordinate(p.time as any)).filter(x => x !== null) as unknown[]) as number[];
-      if (ys.length > 0 && xs.length > 0) {
-        const minY = Math.min(...ys);
-        const maxY = Math.max(...ys);
-        const minX = Math.min(...xs);
-        targetX = minX;
-        targetY = minY > 50 ? minY - 44 : maxY + 16;
-        return { x: Math.max(60, Math.min(targetX, containerWidth - 280)), y: targetY };
-      }
-    }
-
-    return null;
-  }, [chart, series, containerRef]);
-
   // Click handler
   const handleClick = useCallback((e: MouseEvent) => {
     setContextMenu(null);
     if (!containerRef.current) return;
+
+    if (pickingPendingPrice && series) {
+      const rect = containerRef.current.getBoundingClientRect();
+      const my = e.clientY - rect.top;
+      const priceCoord = series.coordinateToPrice(my);
+      if (priceCoord !== null) {
+        onPickPendingPrice?.(snapPrice(priceCoord));
+      }
+      return;
+    }
+
     const rect = containerRef.current.getBoundingClientRect();
     const mx = e.clientX - rect.left;
     const my = e.clientY - rect.top;
@@ -452,7 +422,6 @@ export function DrawingOverlay({
         setSelectedDrawingId(hit.id);
       } else {
         setSelectedDrawingId(null);
-        setToolbarPos(null);
       }
       return;
     }
@@ -603,7 +572,7 @@ export function DrawingOverlay({
         pendingPointsRef.current = [];
       }
     }
-  }, [activeTool, drawings, onDrawingsChange, getBarAndPrice, snapPrice, hitTestDrawing, containerRef, onToolChange, chart, series, getSafeTimeScale, snapAngle45]);
+  }, [activeTool, drawings, onDrawingsChange, getBarAndPrice, snapPrice, hitTestDrawing, containerRef, onToolChange, chart, series, getSafeTimeScale, snapAngle45, pickingPendingPrice, onPickPendingPrice]);
 
   // Mouse move
   const handleMouseMove = useCallback((e: MouseEvent) => {
@@ -814,11 +783,19 @@ export function DrawingOverlay({
     }
 
     if (!activeTool && canvasRef.current) {
-      // Check live order SL/TP hover
+      // Check live order Entry (pending) / SL / TP hover
       let hitOrderLevel = false;
       if (orders && orders.length > 0) {
         for (const o of orders) {
           if (o.status !== 'filled' && o.status !== 'pending') continue;
+          if (o.status === 'pending' && o.limitPrice != null) {
+            const entryY = series.priceToCoordinate(o.limitPrice);
+            if (entryY !== null && Math.abs(my - entryY) <= 16) {
+              canvasRef.current.style.cursor = 'ns-resize';
+              hitOrderLevel = true;
+              break;
+            }
+          }
           if (o.stopLoss != null) {
             const slY = series.priceToCoordinate(o.stopLoss);
             if (slY !== null && Math.abs(my - slY) <= 16) {
@@ -893,12 +870,33 @@ export function DrawingOverlay({
     const timeCoord = chart.timeScale().coordinateToTime(mx);
     const timeSec = (timeCoord as number | null) ?? 0;
 
-    // 1. Check active live orders SL and TP drag
+    // 1. Check active live orders Entry (pending), SL and TP drag
     if (orders && orders.length > 0) {
       for (const o of orders) {
         if (o.status !== 'filled' && o.status !== 'pending') continue;
         const entry = o.fillPrice ?? o.limitPrice;
         if (!entry) continue;
+
+        // Check Pending Order Entry line
+        if (o.status === 'pending' && o.limitPrice != null) {
+          const entryY = series.priceToCoordinate(o.limitPrice);
+          if (entryY !== null && Math.abs(my - entryY) <= 16) {
+            e.preventDefault();
+            e.stopPropagation();
+            isDraggingRef.current = true;
+            chart.applyOptions({ handleScroll: false, handleScale: false });
+            setOrderDragState({
+              orderId: o.id,
+              type: 'entry',
+              startPrice: o.limitPrice,
+              currentPrice: o.limitPrice,
+              side: o.side,
+              entryPrice: o.limitPrice,
+              size: o.size,
+            });
+            return;
+          }
+        }
 
         // Check SL
         if (o.stopLoss != null) {
@@ -993,7 +991,12 @@ export function DrawingOverlay({
 
     if (orderDragState) {
       if (orderDragState.currentPrice !== orderDragState.startPrice) {
-        if (orderDragState.type === 'sl') {
+        if (orderDragState.type === 'entry') {
+          onUpdateOrder?.(orderDragState.orderId, {
+            limitPrice: orderDragState.currentPrice,
+            entryPrice: orderDragState.currentPrice,
+          });
+        } else if (orderDragState.type === 'sl') {
           onUpdateOrder?.(orderDragState.orderId, { stopLoss: orderDragState.currentPrice });
         } else if (orderDragState.type === 'tp') {
           onUpdateOrder?.(orderDragState.orderId, { takeProfit: orderDragState.currentPrice });
@@ -1083,7 +1086,6 @@ export function DrawingOverlay({
         undoStackRef.current.push(structuredClone(drawings));
         onDrawingsChange(drawings.filter(d => d.id !== selectedDrawingId));
         setSelectedDrawingId(null);
-        setToolbarPos(null);
       }
       // Ctrl+Z / Cmd+Z undo last drawing action
       if ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z') && !e.shiftKey) {
@@ -1092,7 +1094,6 @@ export function DrawingOverlay({
         if (prev) {
           onDrawingsChange(prev);
           setSelectedDrawingId(null);
-          setToolbarPos(null);
         }
       }
     };
@@ -1159,16 +1160,6 @@ export function DrawingOverlay({
       window.removeEventListener('pointercancel', onWindowUp as any, { capture: true });
     };
   }, [dragState, orderDragState, handleMouseMove, handleMouseUp]);
-
-  // Update toolbar position
-  useEffect(() => {
-    if (selectedDrawing) {
-      const pos = computeToolbarPos(selectedDrawing);
-      setToolbarPos(pos);
-    } else {
-      setToolbarPos(null);
-    }
-  }, [selectedDrawing, computeToolbarPos]);
 
   // Render loop
   useEffect(() => {
@@ -1295,11 +1286,55 @@ export function DrawingOverlay({
           const entry = o.fillPrice ?? o.limitPrice;
           if (!entry) continue;
 
+          const isDraggingEntry = orderDragState?.orderId === o.id && orderDragState.type === 'entry';
           const isDraggingSL = orderDragState?.orderId === o.id && orderDragState.type === 'sl';
           const isDraggingTP = orderDragState?.orderId === o.id && orderDragState.type === 'tp';
 
+          const activeEntry = isDraggingEntry ? orderDragState.currentPrice : entry;
           const activeSL = isDraggingSL ? orderDragState.currentPrice : o.stopLoss;
           const activeTP = isDraggingTP ? orderDragState.currentPrice : o.takeProfit;
+
+          // Render Pending Entry Draggable Badge
+          if (o.status === 'pending' && activeEntry != null) {
+            const entryY = series.priceToCoordinate(activeEntry);
+            if (entryY !== null) {
+              const badgeW = 112;
+              const badgeH = 20;
+              const badgeX = width - badgeW - 65;
+              const typeTag = o.type === 'stop' ? 'STP' : 'LMT';
+              const sideTag = o.side === 'buy' ? 'BUY' : 'SELL';
+              ctx.save();
+              ctx.fillStyle = isDraggingEntry ? '#f59e0b' : '#181715eb';
+              ctx.strokeStyle = isDraggingEntry ? '#f59e0b' : '#5b9bd5';
+              ctx.lineWidth = isDraggingEntry ? 2 : 1.5;
+              ctx.beginPath();
+              ctx.roundRect(badgeX, entryY - badgeH / 2, badgeW, badgeH, 4);
+              ctx.fill();
+              ctx.stroke();
+
+              ctx.font = 'bold 9px JetBrains Mono, monospace';
+              ctx.fillStyle = isDraggingEntry ? '#141413' : '#7cb7ec';
+              ctx.textAlign = 'center';
+              ctx.textBaseline = 'middle';
+              ctx.fillText(
+                `${sideTag} ${typeTag} ${activeEntry.toFixed(activeEntry > 10 ? 2 : 4)} ↕`,
+                badgeX + badgeW / 2,
+                entryY,
+              );
+
+              if (isDraggingEntry) {
+                const deltaPips = priceDiffToPips(activeEntry - orderDragState.startPrice, symbol, activeEntry);
+                const dirSign = activeEntry >= orderDragState.startPrice ? '+' : '-';
+                ctx.setLineDash([4, 4]);
+                ctx.strokeStyle = '#f59e0b';
+                ctx.beginPath(); ctx.moveTo(0, entryY); ctx.lineTo(width, entryY); ctx.stroke();
+                ctx.setLineDash([]);
+                ctx.fillStyle = '#f59e0b';
+                ctx.fillText(`${dirSign}${deltaPips.toFixed(1)}p · ${o.size}L`, badgeX - 52, entryY);
+              }
+              ctx.restore();
+            }
+          }
 
           // Render SL Draggable Badge
           if (activeSL != null) {
@@ -2177,7 +2212,6 @@ export function DrawingOverlay({
     undoStackRef.current.push(drawings);
     onDrawingsChange(drawings.filter(d => d.id !== id));
     setSelectedDrawingId(null);
-    setToolbarPos(null);
     setContextMenu(null);
   }, [drawings, onDrawingsChange]);
 
@@ -2202,26 +2236,25 @@ export function DrawingOverlay({
     const d = drawings.find(dd => dd.id === id);
     if (!d || !onPlacePendingOrder) return;
     if (d.type === 'position_long' && d.entryPrice != null) {
-      onPlacePendingOrder('buy', d.entryPrice, d.stopLoss, d.takeProfit);
+      onPlacePendingOrder('buy', d.entryPrice, d.stopLoss, d.takeProfit, orderDefaultSize);
     } else if (d.type === 'position_short' && d.entryPrice != null) {
-      onPlacePendingOrder('sell', d.entryPrice, d.stopLoss, d.takeProfit);
+      onPlacePendingOrder('sell', d.entryPrice, d.stopLoss, d.takeProfit, orderDefaultSize);
     }
     setContextMenu(null);
-  }, [drawings, onPlacePendingOrder]);
+  }, [drawings, onPlacePendingOrder, orderDefaultSize]);
 
   return (
     <>
       <canvas
         ref={canvasRef}
         className="absolute inset-0 pointer-events-none"
-        style={{ zIndex: 10, cursor: dragState ? 'grabbing' : (hoveredDrawingId && !activeTool ? 'pointer' : undefined) }}
+        style={{ zIndex: 10, cursor: pickingPendingPrice ? 'crosshair' : dragState ? 'grabbing' : (hoveredDrawingId && !activeTool ? 'pointer' : undefined) }}
       />
 
-      {/* Floating toolbar */}
-      {selectedDrawing && toolbarPos && (
+      {/* Compact single-row bottom-left customization pill banner */}
+      {selectedDrawing && (
         <DrawingFloatingToolbar
           drawing={selectedDrawing}
-          position={toolbarPos}
           onUpdate={handleUpdateDrawing}
           onDelete={handleDeleteDrawing}
           onDuplicate={handleDuplicateDrawing}
